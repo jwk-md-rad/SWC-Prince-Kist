@@ -41,9 +41,10 @@ PY
 }
 
 # Website voor GitHub Pages
-rm -rf "$repo/assets"; mkdir -p "$tmp/site"
-python3 "$repo/tools/bundle.py" "$src" "$tmp/site/index.html" --split "$repo"
+mkdir -p "$tmp/site"
+python3 "$repo/tools/bundle.py" "$src" "$tmp/site/index.html" --split "$tmp/site"
 encrypt "$tmp/site/index.html" "$repo/index.html"
+rm -rf "$repo/assets" && mv "$tmp/site/assets" "$repo/assets"
 echo "Website: $repo/index.html ($(du -h "$repo/index.html" | cut -f1)) + assets/ ($(du -sh "$repo/assets" | cut -f1))"
 
 # Offline-versie voor de laptop
