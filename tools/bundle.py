@@ -79,6 +79,17 @@ def vid(m):
 
 html = re.sub(r'(<video\b[^>]*?)src="(media/[^"]+)"', vid, html)
 
+# 2a. Image paths built in template strings (media/${expr}.jpg): look them up in a
+#     map of all images in media/, filled in as data URIs.
+dyn = re.compile(r'"media/\$\{([^}]+)\}\.(jpe?g|png|webp|gif|svg)"')
+media_map = ""
+if dyn.search(html):
+    html = dyn.sub(lambda m: '"${__media(\'media/\'+(' + m.group(1) + ')+\'.' + m.group(2) + '\')}"', html)
+    imgs = {f"media/{p.name}": f"data:{mimetypes.guess_type(p.name)[0]};base64,{b64(p)}"
+            for p in sorted((src / "media").iterdir()) if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg")}
+    media_map = ('<script type="application/json" id="inline-media">' + json.dumps(imgs) + "</script>\n"
+                 "<script>(()=>{let M;window.__media=k=>(M=M||JSON.parse(document.getElementById('inline-media').textContent))[k]||''})();</script>\n")
+
 # 2. Images (src= and poster=) as data URIs.
 def img(m):
     p = src / m.group(2)
@@ -134,7 +145,7 @@ boot += ("<script>(()=>{const f=r=>r.querySelectorAll&&r.querySelectorAll('video
 i = html.find("<script>")
 if i < 0:
     sys.exit("Geen <script> gevonden in index.html.")
-html = html[:i] + ct + boot + html[i:]
+html = html[:i] + ct + media_map + boot + html[i:]
 
 out.write_text(html, encoding="utf-8")
 print(f"{out}: {out.stat().st_size/1e6:.1f} MB, {len(videos)} video('s)")
