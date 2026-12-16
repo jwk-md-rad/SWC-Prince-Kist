@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Bundle the workshop website into one self-contained HTML file.
 
-Usage: python3 bundle.py <bron-map> <uit.html>
+Usage: python3 bundle.py <bron-map> <uit.html> [--split <site-map>]
+
+With --split, CT scripts and videos are not inlined but written as
+AES-GCM-encrypted files to <site-map>/assets/ (key derived from SWC_PW and
+the salt in .staticrypt.json), and fetched + decrypted by the page. This keeps
+index.html well under GitHub's 100 MB limit. Needs http(s), not file://.
 
 <bron-map> holds index.html, ct/*.js and media/*. Every image is inlined as
 a data URI, every CT case script is inlined, and every video becomes a
@@ -12,6 +17,21 @@ import base64, json, mimetypes, pathlib, re, sys
 
 src = pathlib.Path(sys.argv[1])
 out = pathlib.Path(sys.argv[2])
+split = pathlib.Path(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[3] == "--split" else None
+
+if split:
+    import hashlib, hmac, os
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    salt = json.loads((pathlib.Path(__file__).resolve().parent.parent / ".staticrypt.json").read_text())["salt"]
+    KEY = hashlib.pbkdf2_hmac("sha256", os.environ["SWC_PW"].encode(), (salt + ":assets").encode(), 200_000)
+
+    def put(rel, data):
+        # Deterministic IV: unchanged files give identical ciphertext, so git doesn't grow.
+        iv = hmac.new(KEY, data, hashlib.sha256).digest()[:12]
+        dst = split / "assets" / (rel + ".bin")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(iv + AESGCM(KEY).encrypt(iv, data, None))
+        return dst
 html = (src / "index.html").read_text(encoding="utf-8")
 
 
@@ -50,6 +70,9 @@ videos = {}
 
 def vid(m):
     p = src / m.group(2)
+    if split:
+        put(m.group(2), p.read_bytes())
+        return f'{m.group(1)}data-asset-video="{m.group(2)}"'
     key = f"v{len(videos)}"
     videos[key] = {"type": mimetypes.guess_type(p.name)[0] or "video/mp4", "b64": b64(p)}
     return f'{m.group(1)}data-inline-video="{key}"'
@@ -64,7 +87,7 @@ def img(m):
 
 html = re.sub(r'\b(src|poster)="(media/[^"]+\.(?:jpe?g|png|webp|gif|svg))"', img, html)
 
-leftover = re.findall(r'"(media/[^"]+)"', html)
+leftover = re.findall(r'(?<!data-asset-video=)"(media/[^"]+)"', html)
 if leftover:
     sys.exit(f"Niet ingepakt (onbekend type): {leftover}")
 
@@ -72,10 +95,26 @@ if leftover:
 loader = "sc.src=`ct/${id}.js`"
 if loader not in html:
     sys.exit("CT-lader niet gevonden in index.html; pas bundle.py aan.")
-html = html.replace(loader, "sc.src=URL.createObjectURL(new Blob([''],{type:'text/javascript'}))")
-ct = "".join(
-    f"<script>{p.read_text(encoding='utf-8')}</script>\n" for p in sorted((src / "ct").glob("*.js"))
-)
+if split:
+    i = html.index(loader)
+    j = html.index("document.body.appendChild(sc)", i)
+    html = (html[:i] + html[i + len(loader):j]
+            + "__asset('ct/'+id+'.js','text/javascript').then(u=>{sc.src=u;document.body.appendChild(sc)})"
+            + html[j + len("document.body.appendChild(sc)"):])
+    for p in sorted((src / "ct").glob("*.js")):
+        put("ct/" + p.name, p.read_bytes())
+    ct = ("<script>window.__asset=(()=>{const k=crypto.subtle.importKey('raw',new Uint8Array(["
+          + ",".join(map(str, KEY)) + "]),'AES-GCM',false,['decrypt']);"
+          "return async(p,t)=>{const b=new Uint8Array(await (await fetch('assets/'+p+'.bin')).arrayBuffer());"
+          "const d=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},await k,b.slice(12));"
+          "return URL.createObjectURL(new Blob([d],{type:t}))}})();"
+          "document.querySelectorAll('video[data-asset-video]').forEach(v=>__asset(v.dataset.assetVideo,'video/mp4').then(u=>v.src=u));"
+          "</script>\n")
+else:
+    html = html.replace(loader, "sc.src=URL.createObjectURL(new Blob([''],{type:'text/javascript'}))")
+    ct = "".join(
+        f"<script>{p.read_text(encoding='utf-8')}</script>\n" for p in sorted((src / "ct").glob("*.js"))
+    )
 
 boot = ""
 if videos:
