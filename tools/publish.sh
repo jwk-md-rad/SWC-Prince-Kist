@@ -25,5 +25,12 @@ STATICRYPT_PASSWORD="$SWC_PW" npx --yes staticrypt@3.5.4 "$tmp/index.html" \
   --template-remember "Onthoud mij (30 dagen)" \
   --template-error "Onjuist wachtwoord" \
   --template-color-primary "#2f6b4f" --template-color-secondary "#15171a"
-cp "$tmp/enc/index.html" "$repo/index.html"
+# "Onthoud mij" standaard aan: dan opent de sprekersweergave (toets S, tweede venster) zonder opnieuw het wachtwoord.
+python3 - "$tmp/enc/index.html" "$repo/index.html" <<'PY'
+import sys
+a=open(sys.argv[1],encoding="utf-8").read()
+old='<input id="staticrypt-remember" type="checkbox" name="remember" />'
+assert a.count(old)==1, "remember-checkbox niet gevonden"
+open(sys.argv[2],"w",encoding="utf-8").write(a.replace(old,old[:-3]+' checked />'))
+PY
 echo "Klaar: $repo/index.html ($(du -h "$repo/index.html" | cut -f1))"
