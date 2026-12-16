@@ -19,6 +19,32 @@ def b64(p):
     return base64.b64encode(p.read_bytes()).decode("ascii")
 
 
+# 0. Google Fonts inline (latin + latin-ext), so the site looks the same offline.
+def inline_fonts(html):
+    import urllib.request
+    m = re.search(r'<link[^>]+href="(https://fonts\.googleapis\.com/css2\?[^"]+)"[^>]*>', html)
+    if not m:
+        return html
+    ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+    try:
+        url = m.group(1).replace("&amp;", "&")
+        css = urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=30).read().decode()
+        blocks = re.findall(r"/\* ([\w-]+) \*/\s*(@font-face\s*\{[^}]*\})", css)
+        keep = []
+        for subset, block in blocks:
+            if subset not in ("latin", "latin-ext"):
+                continue
+            furl = re.search(r"url\((https://[^)]+)\)", block).group(1)
+            data = base64.b64encode(urllib.request.urlopen(furl, timeout=30).read()).decode()
+            keep.append(block.replace(furl, "data:font/woff2;base64," + data))
+    except Exception as e:  # offline: keep the link, browser falls back
+        print("Lettertypen niet ingepakt:", e)
+        return html
+    html = re.sub(r'<link[^>]+href="https://fonts\.(googleapis|gstatic)\.com[^"]*"[^>]*>\s*', "", html)
+    return html.replace("</head>", "<style>" + "\n".join(keep) + "</style>\n</head>", 1)
+
+html = inline_fonts(html)
+
 # 1. Videos: base64 in a JSON block, turned into Blob URLs before the deck starts.
 videos = {}
 
