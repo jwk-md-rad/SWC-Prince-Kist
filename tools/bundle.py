@@ -99,7 +99,7 @@ if split:
     i = html.index(loader)
     j = html.index("document.body.appendChild(sc)", i)
     html = (html[:i] + html[i + len(loader):j]
-            + "__asset('ct/'+id+'.js','text/javascript').then(u=>{sc.src=u;document.body.appendChild(sc)})"
+            + "__asset('ct/'+id+'.js','text/javascript').then(u=>{sc.src=u;document.body.appendChild(sc)}).catch(e=>sc.onerror&&sc.onerror(e))"
             + html[j + len("document.body.appendChild(sc)"):])
     for p in sorted((src / "ct").glob("*.js")):
         put("ct/" + p.name, p.read_bytes())
@@ -108,7 +108,7 @@ if split:
           "return async(p,t)=>{const b=new Uint8Array(await (await fetch('assets/'+p+'.bin')).arrayBuffer());"
           "const d=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},await k,b.slice(12));"
           "return URL.createObjectURL(new Blob([d],{type:t}))}})();"
-          "document.querySelectorAll('video[data-asset-video]').forEach(v=>__asset(v.dataset.assetVideo,'video/mp4').then(u=>v.src=u));"
+          "window.__videoSrc=p=>__asset(p,'video/mp4');"
           "</script>\n")
 else:
     html = html.replace(loader, "sc.src=URL.createObjectURL(new Blob([''],{type:'text/javascript'}))")
@@ -120,11 +120,15 @@ boot = ""
 if videos:
     boot = (
         '<script type="application/json" id="inline-videos">' + json.dumps(videos) + "</script>\n"
-        "<script>(()=>{const V=JSON.parse(document.getElementById('inline-videos').textContent);"
-        "document.querySelectorAll('video[data-inline-video]').forEach(v=>{const d=V[v.dataset.inlineVideo];"
-        "const b=Uint8Array.from(atob(d.b64),c=>c.charCodeAt(0));"
-        "v.src=URL.createObjectURL(new Blob([b],{type:d.type}));});})();</script>\n"
+        "<script>(()=>{const V=JSON.parse(document.getElementById('inline-videos').textContent),U={};"
+        "window.__videoSrc=async k=>U[k]||(U[k]=URL.createObjectURL(new Blob([Uint8Array.from(atob(V[k].b64),c=>c.charCodeAt(0))],{type:V[k].type})));})();</script>\n"
     )
+# Videos may be created later by the deck (template strings): fill their src whenever they appear.
+boot += ("<script>(()=>{const f=r=>r.querySelectorAll&&r.querySelectorAll('video[data-inline-video],video[data-asset-video]').forEach(v=>{"
+         "if(v.__vs)return;v.__vs=1;const k=v.dataset.inlineVideo||v.dataset.assetVideo;"
+         "window.__videoSrc(k).then(u=>{const play=v.autoplay||v.dataset.wantPlay;v.src=u;if(play)v.play().catch(()=>{})})});"
+         "new MutationObserver(m=>m.forEach(x=>x.addedNodes.forEach(n=>{if(n.nodeType===1){if(n.matches('video'))f(n.parentNode||document);f(n)}}))).observe(document.documentElement,{childList:true,subtree:true});"
+         "document.addEventListener('DOMContentLoaded',()=>f(document));f(document)})();</script>\n")
 
 # Insert before the first inline <script> of the body (the deck code).
 i = html.find("<script>")
